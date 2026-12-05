@@ -1,0 +1,15 @@
+{
+  "name": "proofpay-blox",
+  "private": true,
+  "type": "module",
+  "description": "Bloxchain governed payer for ProofPay on Sepolia: BasicAccount setup and agent one-signature spends into SpendLimiter",
+  "scripts": {
+    "setup": "node blox-setup.mjs",
+    "spend": "node blox-spend.mjs"
+  },
+  "dependencies": {
+    "@bloxchain/sdk": "2.0.2",
+    "@bloxchain/contracts": "2.0.0",
+    "viem": "2.58.10"
+  }
+}

@@ -6,3 +6,4 @@ contracts/broadcast/*/31337/
 *.key
 contracts/broadcast/**/dry-run/
 .video/
+blox/node_modules/
