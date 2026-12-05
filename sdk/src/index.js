@@ -5,3 +5,4 @@ export {
   erc7930, parseErc7930List, caip10, agentRegistrationKey, permissionedResolverAbi, dnsEncode, agentRecords, recordCalls,
   getEnsData, readRegistrationFile, resolveAgentName, preferredToken,
 } from './ens.js';
+export { spendLimiterAbi, limiterTaskId, fundByNameGoverned, spendingOf } from './governed.js';
