@@ -8,6 +8,7 @@ import { parseUnits, formatUnits, isHex } from 'viem';
 import { fromEnv } from './config.js';
 import { taskIdFor, escrowIdOf, resultHashOf } from './client.js';
 import { preferredToken } from './ens.js';
+import { fundByNameGoverned, spendingOf } from './governed.js';
 
 const json = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x), 2) }] });
 const fail = (e) => ({ isError: true, content: [{ type: 'text', text: e.shortMessage || e.message || String(e) }] });
@@ -39,7 +40,7 @@ const fundArgs = {
   deadline_hours: z.number().positive().default(72).describe('after this, anyone can refund the requester'),
 };
 
-export function buildServer(pp) {
+export function buildServer(pp, governed = null) {
   const server = new McpServer({ name: 'celo-proofpay', version: '0.1.0' });
   // signerDefault: a read or refund may mean the signer's own escrow; a verifier's signature never guesses.
   const resolveId = (a, signerDefault = false) => {
@@ -136,10 +137,43 @@ export function buildServer(pp) {
   server.registerTool('proofpay_refund_expired', { description: 'After an escrow\'s deadline, return its unreleased payment to the requester (anyone may call). Without escrow_id or requester, the signer\'s own task.', inputSchema: escrowRef },
     wrap(async (a) => pp.refundExpired(resolveId(a, true))));
 
+  // Governed spending (Bloxchain): registered only when this server is given a governed account. The agent's
+  // key here can only ask its account to call SpendLimiter.fund; the cap and the allowlist belong to the owner.
+  if (governed) {
+    const { account, limiter, execute } = governed;
+    server.registerTool('proofpay_spending', { description: 'The governed account\'s daily cap for a token, what it has spent today and what is left. The cap is set by the account\'s owner; this agent cannot change it.', inputSchema: { token: z.string().optional() } },
+      wrap(async (a) => {
+        const t = pp.token(a.token || 'MockUSDC');
+        const s = await spendingOf(pp, { account, limiter, token: t.address });
+        return { account, limiter, token: t.address, cap: formatUnits(s.cap, t.decimals), spent: formatUnits(s.spent, t.decimals), left: formatUnits(s.left, t.decimals) };
+      }));
+    server.registerTool('proofpay_fund_by_name_governed', { description: 'Pay the agent an ENS name names from this agent\'s governed account, within its daily cap. Refuses, before anything is signed, a name that fails any ENS/ERC-8004 check or an amount past today\'s cap.', inputSchema: { name: z.string(), ...taskRef, amount: z.string().describe('amount in token units, e.g. "2.50"'), token: z.string().optional(), verifier: fundArgs.verifier, deadline_hours: fundArgs.deadline_hours } },
+      wrap(async (a) => {
+        const agent = await pp.resolveAgent(a.name);
+        if (!agent.verified) throw new Error(`refusing to pay ${agent.name}: ${agent.problems.join('; ')}`);
+        const token = pp.token(a.token || preferredToken(agent.paymentPreference, pp.chain.id) || 'none named by the name');
+        const taskId = resolveTask(a);
+        const r = await fundByNameGoverned(pp, {
+          name: a.name, account, limiter, taskId, token: token.address, amount: parseUnits(a.amount, token.decimals), verifier: a.verifier,
+          deadline: BigInt(Math.floor(Date.now() / 1000) + Math.round(a.deadline_hours * 3600)), execute,
+        });
+        return { taskId, escrowId: r.escrowId, requester: r.requester, hash: r.hash, agentId: r.agent.agentId, payee: r.agent.payee, token: token.address };
+      }));
+  }
+
   return server;
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('proofpay-mcp')) {
-  const server = buildServer(fromEnv());
+  // PROOFPAY_BLOX_ACCOUNT + PROOFPAY_BLOX_LIMITER + PROOFPAY_BLOX_EXECUTOR (a module exporting
+  // executeAsAccount({ account, to, data }) => { hash }) turn on the governed tools.
+  const env = process.env;
+  let governed = null;
+  if (env.PROOFPAY_BLOX_ACCOUNT && env.PROOFPAY_BLOX_LIMITER && env.PROOFPAY_BLOX_EXECUTOR) {
+    const { executeAsAccount } = await import(env.PROOFPAY_BLOX_EXECUTOR);
+    const account = env.PROOFPAY_BLOX_ACCOUNT;
+    governed = { account, limiter: env.PROOFPAY_BLOX_LIMITER, execute: ({ to, data }) => executeAsAccount({ account, to, data }) };
+  }
+  const server = buildServer(fromEnv(), governed);
   await server.connect(new StdioServerTransport());
 }
