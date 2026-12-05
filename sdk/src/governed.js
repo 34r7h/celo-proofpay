@@ -7,6 +7,7 @@ import { preferredToken } from './ens.js';
 
 export const spendLimiterAbi = parseAbi([
   'constructor(address escrow)',
+  'function escrow() view returns (address)',
   'function setDailyCap(address token, uint256 cap)',
   'function fund(bytes32 taskId, address token, uint256 amount, uint256 agentId, address verifier, uint64 deadline) returns (bytes32)',
   'function claimRefund(bytes32 escrowId)',
