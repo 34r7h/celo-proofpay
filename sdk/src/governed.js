@@ -1,5 +1,5 @@
 // Governed spending: a hiring agent pays only through its Bloxchain BasicAccount, whose agent role may call
-// nothing but token.approve(SpendLimiter) and SpendLimiter.fund. The limiter holds a daily cap per account and
+// nothing but SpendLimiter.fund. The limiter holds a daily cap per account and
 // token that only the account's owner role can set, and funds ProofPay with itself as requester. So the agent
 // can neither raise its cap nor reach any other contract, and its money still only moves for a verified name.
 import { encodeFunctionData, getAddress, keccak256, encodeAbiParameters, parseAbi } from 'viem';
@@ -20,7 +20,7 @@ export const spendLimiterAbi = parseAbi([
   'error CapExceeded(uint256 spent, uint256 amount, uint256 cap)',
 ]);
 
-const erc20 = parseAbi(['function approve(address,uint256) returns (bool)', 'function allowance(address,address) view returns (uint256)']);
+const erc20 = parseAbi(['function allowance(address,address) view returns (uint256)']);
 
 /** The ProofPay task id the limiter opens for an account's own task id: accounts cannot occupy each other's. */
 export function limiterTaskId(account, taskId) {
@@ -55,17 +55,17 @@ export async function fundByNameGoverned(pp, { name, account, limiter, taskId, a
   const [cap, spent] = await Promise.all([read('dailyCap', [account, t]), read('spentToday', [account, t])]);
   if (spent + amount > cap) throw new Error(`refusing to pay ${agent.name}: ${amount} would pass today's cap (${spent} of ${cap} spent)`);
 
-  const hashes = [];
-  if ((await read('allowance', [account, limiter], erc20, t)) < amount) {
-    hashes.push((await execute({ to: t, data: encodeFunctionData({ abi: erc20, functionName: 'approve', args: [limiter, amount] }) })).hash);
-  }
+  // The agent role may call SpendLimiter.fund and nothing else: never token.approve, whose allowlist names the
+  // token, not the spender, so an agent allowed it could approve its own key and drain the account. The owner
+  // approves the limiter once through a governed call; here we only check that it did.
+  const allowance = await read('allowance', [account, limiter], erc20, t);
+  if (allowance < amount) throw new Error(`refusing to pay ${agent.name}: the account's owner has not approved the limiter for ${amount} (allowance ${allowance})`);
   const data = encodeFunctionData({
     abi: spendLimiterAbi, functionName: 'fund', args: [taskId, t, amount, BigInt(agent.agentId), getAddress(verifier), BigInt(deadline)],
   });
   const r = await execute({ to: limiter, data });
-  hashes.push(r.hash);
   const escrowId = await read('escrowIdFor', [account, taskId]);
-  return { hash: r.hash, hashes, escrowId, requester: limiter, token: t, agent };
+  return { hash: r.hash, escrowId, requester: limiter, token: t, agent };
 }
 
 /** Today's cap and spend for an account and token, as the agent would see them. */

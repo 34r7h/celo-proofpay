@@ -9,7 +9,7 @@ const LIMITER = '0x2222222222222222222222222222222222222222';
 const VERIFIER = '0x3333333333333333333333333333333333333333';
 const TASK = `0x${'ab'.repeat(32)}`;
 
-function fakePP({ verified = true, cap = 10n, spent = 0n, allowance = 0n } = {}) {
+function fakePP({ verified = true, cap = 10n, spent = 0n, allowance = 100n } = {}) {
   return {
     chain: { id: 11155111 },
     token: () => ({ address: TOKEN }),
@@ -30,13 +30,18 @@ test('an amount past today\'s cap is refused before anything is signed', async (
   assert.equal(calls.length, 0);
 });
 
-test('within the cap it approves the limiter then calls only SpendLimiter.fund, for the resolved agent', async () => {
+test('without the owner\'s approval of the limiter it refuses before anything is signed', async () => {
+  const calls = [];
+  await assert.rejects(fundByNameGoverned(fakePP({ allowance: 2n }), { name: 'scout.proofpay-agents.eth', account: ACCOUNT, limiter: LIMITER, taskId: TASK, amount: 3n, verifier: VERIFIER, deadline: 1n, token: TOKEN, execute: async (c) => { calls.push(c); return { hash: '0x' }; } }), /not approved the limiter/);
+  assert.equal(calls.length, 0);
+});
+
+test('within the cap it makes exactly one call, SpendLimiter.fund, for the resolved agent, and never approve', async () => {
   const calls = [];
   const r = await fundByNameGoverned(fakePP({ cap: 10n, spent: 2n }), { name: 'scout.proofpay-agents.eth', account: ACCOUNT, limiter: LIMITER, taskId: TASK, amount: 3n, verifier: VERIFIER, deadline: 99n, execute: async (c) => { calls.push(c); return { hash: `0x0${calls.length}` }; } });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0].to.toLowerCase(), TOKEN);
-  assert.equal(calls[1].to.toLowerCase(), LIMITER);
-  const { functionName, args } = decodeFunctionData({ abi: spendLimiterAbi, data: calls[1].data });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].to.toLowerCase(), LIMITER);
+  const { functionName, args } = decodeFunctionData({ abi: spendLimiterAbi, data: calls[0].data });
   assert.equal(functionName, 'fund');
   assert.deepEqual([args[0], args[2], args[3], args[5]], [TASK, 3n, 11659n, 99n]);
   assert.equal(r.requester.toLowerCase(), LIMITER);
