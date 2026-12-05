@@ -18,7 +18,7 @@ import {
   fundByNameGoverned, spendingOf, spendLimiterAbi, limiterTaskId,
 } from '../src/index.js';
 
-const STATE_FILE = fileURLToPath(new URL('../../blox/state.sepolia.json', import.meta.url));
+const STATE_FILE = process.env.BLOX_STATE_FILE || fileURLToPath(new URL('../../blox/state.sepolia.json', import.meta.url));
 const SPEND = new URL('../../blox/blox-spend.mjs', import.meta.url).href;
 const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) : {};
 const RUN = process.env.PROOFPAY_GOVERNED_E2E === '1' && Boolean(state.account && state.limiter);
